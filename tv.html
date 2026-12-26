@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nonstop – TV</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,sans-serif;background:radial-gradient(circle at top,#262b5c,#0f1226);color:#fff;min-height:100vh;overflow:hidden}
+  h1{text-align:center;font-size:3.2vw;margin:1vw 0;color:#ffd23f;letter-spacing:.5vw;text-shadow:0 0 20px #ffd23f88}
+  #wrap{display:flex;gap:2vw;padding:0 3vw}
+  #board{flex:1.3}
+  #side{flex:1;display:flex;align-items:center;justify-content:center}
+  .row{display:flex;align-items:center;gap:1.2vw;background:#1b1f3b;border-radius:1.2vw;padding:1vw 1.5vw;margin-bottom:.9vw;font-size:2.4vw}
+  .row:first-child{border:.2vw solid gold;box-shadow:0 0 25px #ffd23f55}
+  .rank{width:4vw;color:#ffd23f;font-weight:900}
+  .name{flex:1;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .score{width:8vw;text-align:center;font-weight:900;font-size:3.2vw}
+  .st{font-size:1.4vw;opacity:.7;width:11vw;text-align:right}
+  @keyframes bing{0%{transform:scale(1)}30%{transform:scale(1.9) rotate(-6deg);color:#ffd23f;text-shadow:0 0 25px #ffd23f}50%{transform:scale(1)}65%{transform:scale(1.5);color:#ffd23f}100%{transform:scale(1)}}
+  .bing{animation:bing .8s}
+  @keyframes brr{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+  .brr{animation:brr .08s infinite;color:#3ddc84}
+  @keyframes ov{0%{background:#3ddc84;box-shadow:0 0 40px #3ddc84}100%{background:#1b1f3b}}
+  .ov{animation:ov 1.2s}
+  #quote{background:#1b1f3b;border-radius:2vw;padding:3vw;font-size:3vw;font-weight:800;text-align:center;line-height:1.3;transition:opacity .5s,transform .5s;border:.2vw solid #ffd23f55}
+  #quote.out{opacity:0;transform:translateY(20px)}
+  @keyframes shake{0%,100%{transform:translate(0)}20%{transform:translate(-14px,8px)}40%{transform:translate(14px,-8px)}60%{transform:translate(-10px,-6px)}80%{transform:translate(10px,6px)}}
+  body.shake{animation:shake .6s}
+  #banner{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;z-index:10;background:#000a;text-align:center}
+  #banner h2{font-size:9vw;margin:0;color:#ffd23f;text-shadow:0 0 40px gold;animation:pop 1s infinite alternate}
+  @keyframes pop{from{transform:scale(1) rotate(-3deg)}to{transform:scale(1.18) rotate(3deg)}}
+  canvas{position:fixed;inset:0;pointer-events:none;z-index:11}
+  #snd{position:fixed;bottom:1vw;right:1vw;z-index:20;padding:1vw 2vw;font-size:1.5vw;border:0;border-radius:1vw;background:#ffd23f;font-weight:800}
+</style>
+</head>
+<body>
+<h1>🏁 NONSTOP</h1>
+<div id="wrap">
+  <div id="board"></div>
+  <div id="side"><div id="quote">Warte auf Spieler…</div></div>
+</div>
+<div id="banner"><div style="font-size:10vw">🏆</div><h2 id="wn"></h2><p style="font-size:3vw">gewinnt NONSTOP!</p></div>
+<canvas id="fx"></canvas>
+<button id="snd" onclick="enableSound(this)">🔊 Ton aktivieren</button>
+
+<script>
+const DB = "https://DEIN-PROJEKT-default-rtdb.europe-west1.firebasedatabase.app";
+const URL_ = DB.replace(/\/$/,"") + "/game.json";
+const WIN = 10;
+
+let ac, soundOn=false;
+function enableSound(b){ ac = new (window.AudioContext||window.webkitAudioContext)(); soundOn=true; b.remove(); }
+function tone(f,d,type='sawtooth',v=.15,t0=0,f2){
+  if(!soundOn) return;
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.type=type; o.frequency.setValueAtTime(f,ac.currentTime+t0);
+  if(f2) o.frequency.exponentialRampToValueAtTime(f2,ac.currentTime+t0+d);
+  g.gain.setValueAtTime(v,ac.currentTime+t0); g.gain.exponentialRampToValueAtTime(.001,ac.currentTime+t0+d);
+  o.connect(g).connect(ac.destination); o.start(ac.currentTime+t0); o.stop(ac.currentTime+t0+d);
+}
+const sBrr=()=>{for(let i=0;i<6;i++)tone(90+i*20,.08,'sawtooth',.12,i*.07)};
+const sTschu=()=>tone(1800,.25,'sine',.15,0,200);
+const sBing=()=>{tone(1320,.5,'sine',.25);tone(1760,.6,'sine',.2,.1)};
+const sWin=()=>[523,659,784,1047,784,1047,1319].forEach((f,i)=>tone(f,.3,'square',.12,i*.14));
+const sBoom=()=>tone(200,.4,'triangle',.25,0,40);
+
+const board = document.getElementById("board");
+let prevPts = null, prevRound = null, game = {players:{}}, wonRound = null;
+const esc = s => String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const ranking = () => Object.entries(game.players||{}).sort((a,b)=>b[1].pts-a[1].pts || a[0].localeCompare(b[0]));
+
+async function poll(){
+  try{
+    const r = await fetch(URL_+"?t="+Date.now());
+    const g = await r.json();
+    if(!g) return;
+    g.players = g.players || {};
+    apply(g);
+  }catch(e){}
+}
+
+function apply(g){
+  const oldRank = {}; ranking().forEach(([id],i)=>oldRank[id]=i);
+  const before = {};
+  board.querySelectorAll(".row").forEach(r=>before[r.dataset.id]=r.getBoundingClientRect().top);
+
+  const resetNow = prevRound !== null && g.round !== prevRound;
+  const oldPts = (prevPts && !resetNow) ? prevPts : null;
+  game = g;
+  const rk = ranking();
+  const sig = JSON.stringify(rk.map(([id,p])=>[id,p.pts,p.name,p.streak]));
+  if(sig === apply.sig && !resetNow){ prevRound=g.round; return; }
+  apply.sig = sig;
+
+  board.innerHTML = rk.map(([id,p],i)=>`
+    <div class="row" data-id="${id}">
+      <div class="rank">${i+1}.</div>
+      <div class="name">${i===0&&p.pts>0?"👑 ":""}${esc(p.name)}</div>
+      <div class="st">🔥${p.streak}</div>
+      <div class="score">${p.pts}</div>
+    </div>`).join("");
+
+  board.querySelectorAll(".row").forEach(r=>{
+    const old = before[r.dataset.id];
+    if(old===undefined) return;
+    const dy = old - r.getBoundingClientRect().top;
+    if(dy) r.animate([{transform:`translateY(${dy}px)`},{transform:"none"}],{duration:800,easing:"cubic-bezier(.3,1.4,.5,1)"});
+  });
+
+  if(oldPts){
+    rk.forEach(([id,p],i)=>{
+      const from = oldPts[id];
+      if(from===undefined || from===p.pts) return;
+      const row = board.querySelector(`[data-id="${id}"]`), sc = row.querySelector(".score");
+      if(p.pts > from){
+        sc.textContent = from; sc.classList.add("brr"); sBrr();
+        let cur = from;
+        const iv = setInterval(()=>{
+          cur++; sc.textContent = cur;
+          if(cur>=p.pts){
+            clearInterval(iv); sc.classList.remove("brr"); sTschu();
+            setTimeout(()=>{
+              sc.classList.add("bing"); sBing();
+              if(oldRank[id]!==undefined && i<oldRank[id]) row.classList.add("ov");
+              if(p.pts>=WIN && wonRound!==g.round) win(p.name, g.round);
+            },250);
+          }
+        },220);
+      }
+    });
+  }
+  prevPts = Object.fromEntries(rk.map(([id,p])=>[id,p.pts]));
+  prevRound = g.round;
+  if(prevPts && wonRound===null && !oldPts){
+    const w = rk.find(([,p])=>p.pts>=WIN); if(w) wonRound = g.round;
+  }
+}
+
+let qi = 0;
+function buildQuotes(){
+  const rk = ranking(), q = [];
+  if(!rk.length) return ["Noch keine Spieler 👀"];
+  const [,lead] = rk[0];
+  if(lead.pts>0) q.push(`👑 ${lead.name} ist der Beste!`);
+  const bs = [...rk].sort((a,b)=>b[1].best-a[1].best)[0][1];
+  if(bs.best>=2) q.push(`🔥 ${bs.name} hat die beste Streak: ${bs.best} in Folge!`);
+  const cs = [...rk].sort((a,b)=>b[1].streak-a[1].streak)[0][1];
+  if(cs.streak>=2) q.push(`⚡ ${cs.name} ist gerade on fire (${cs.streak}×)`);
+  const vz = [...rk].sort((a,b)=>b[1].zeros-a[1].zeros)[0][1];
+  if(vz.zeros>0) q.push(`💩 ${vz.name} hat am meisten verkackt (${vz.zeros}×)`);
+  if(rk.length>1){ const last = rk[rk.length-1][1]; q.push(`🐌 ${last.name} hängt hinten fest…`); }
+  if(rk.length>1 && rk[0][1].pts-rk[1][1].pts<=1) q.push(`😱 ${rk[1][1].name} atmet ${rk[0][1].name} im Nacken!`);
+  rk.forEach(([,p])=>(p.quotes||"").split("\n").map(s=>s.trim()).filter(Boolean).forEach(s=>q.push(s)));
+  return q;
+}
+function nextQuote(){
+  const el = document.getElementById("quote"), q = buildQuotes();
+  el.classList.add("out");
+  setTimeout(()=>{ el.textContent = q[qi++ % q.length]; el.classList.remove("out"); },500);
+}
+
+const cv=document.getElementById("fx"), ctx=cv.getContext("2d");
+let parts=[], running=false;
+function rs(){cv.width=innerWidth;cv.height=innerHeight} addEventListener("resize",rs); rs();
+function burst(x,y){
+  const h=Math.random()*360;
+  for(let i=0;i<110;i++){const a=Math.random()*6.28,s=Math.random()*9+2;parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:1,h:h+Math.random()*40});}
+  sBoom();
+}
+function loop(){
+  ctx.globalCompositeOperation="destination-out"; ctx.fillStyle="rgba(0,0,0,.2)"; ctx.fillRect(0,0,cv.width,cv.height);
+  ctx.globalCompositeOperation="lighter";
+  parts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.08;p.vx*=.99;p.life-=.012;ctx.fillStyle=`hsla(${p.h},100%,60%,${Math.max(p.life,0)})`;ctx.beginPath();ctx.arc(p.x,p.y,3,0,7);ctx.fill();});
+  parts=parts.filter(p=>p.life>0);
+  if(running||parts.length) requestAnimationFrame(loop);
+}
+function win(name, round){
+  wonRound = round;
+  document.body.classList.add("shake"); setTimeout(()=>document.body.classList.remove("shake"),700);
+  document.getElementById("wn").textContent = name;
+  document.getElementById("banner").style.display="flex";
+  sWin(); running=true; loop();
+  const t=setInterval(()=>{ if(!running) return clearInterval(t); burst(Math.random()*cv.width,Math.random()*cv.height*.6); },350);
+  setTimeout(()=>{ running=false; document.getElementById("banner").style.display="none"; },15000);
+}
+
+poll(); nextQuote();
+setInterval(poll, 1500);
+setInterval(nextQuote, 7000);
+</script>
+</body>
+</html>
