@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nonstop – Handy</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,sans-serif;background:#0f1226;color:#fff;padding:12px}
+  h1{text-align:center;color:#ffd23f;margin:4px 0 12px}
+  button{border:0;border-radius:12px;font-weight:800;font-size:1.2rem;padding:14px;color:#fff;background:#3a4080}
+  button:active{transform:scale(.92)}
+  input,textarea{width:100%;padding:12px;font-size:1rem;border-radius:10px;border:0;margin-bottom:6px}
+  .add{display:flex;gap:6px;margin-bottom:14px}
+  .add input{margin:0;flex:1}
+  .add button{background:#ffd23f;color:#000}
+  .p{background:#1b1f3b;border-radius:14px;padding:12px;margin-bottom:12px}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .nm{font-size:1.3rem;font-weight:800}
+  .pt{font-size:1.8rem;font-weight:900;color:#ffd23f}
+  .b{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+  .b .z{background:#7a2a2a}
+  .b .p3{background:#1f9d57}
+  .small{font-size:.8rem;opacity:.7;margin-top:6px}
+  details{margin-top:8px}
+  summary{opacity:.7;cursor:pointer}
+  .foot{display:flex;gap:8px;margin-top:16px}
+  .foot button{flex:1;font-size:1rem;background:#444}
+  #st{text-align:center;font-size:.8rem;opacity:.6}
+</style>
+</head>
+<body>
+<h1>🏁 NONSTOP</h1>
+<div id="st">lade…</div>
+<div class="add"><input id="n" placeholder="Neuer Spieler"><button onclick="addP()">＋</button></div>
+<div id="list"></div>
+<div class="foot">
+  <button onclick="undo()">↩ Rückgängig</button>
+  <button onclick="newRound()">🔄 Neue Runde</button>
+</div>
+
+<script>
+const DB = "https://DEIN-PROJEKT-default-rtdb.europe-west1.firebasedatabase.app";
+const URL_ = DB.replace(/\/$/,"") + "/game.json";
+let game = {round:1, players:{}};
+
+async function load(){
+  try{
+    const r = await fetch(URL_ + "?t=" + Date.now());
+    const g = await r.json();
+    game = g || {round:1, players:{}};
+    game.players = game.players || {};
+    document.getElementById("st").textContent = "✅ verbunden";
+  }catch(e){ document.getElementById("st").textContent = "❌ Keine Verbindung (DB-URL prüfen)"; }
+}
+async function save(){
+  await fetch(URL_, {method:"PUT", body:JSON.stringify(game)});
+}
+async function act(fn){
+  await load();
+  game.prev = JSON.stringify({round:game.round, players:game.players});
+  fn(); game.ts = Date.now();
+  await save(); render();
+}
+function addP(){
+  const inp = document.getElementById("n"), name = inp.value.trim();
+  if(!name) return;
+  inp.value = "";
+  act(()=>{ game.players["p"+Date.now()] = {name, pts:0, streak:0, best:0, zeros:0, quotes:""}; });
+}
+function pts(id, n){
+  act(()=>{
+    const p = game.players[id];
+    p.pts += n;
+    if(n>0){ p.streak++; p.best = Math.max(p.best, p.streak); }
+    else { p.streak = 0; p.zeros++; }
+  });
+}
+function quotes(id, v){ act(()=>{ game.players[id].quotes = v; }); }
+function del(id){ if(confirm("Spieler löschen?")) act(()=>{ delete game.players[id]; }); }
+function undo(){
+  act(()=>{
+    if(!game.prev) return;
+    const o = JSON.parse(game.prev);
+    game.round = o.round; game.players = o.players || {};
+    game.prev = null;
+  });
+}
+function newRound(){
+  if(!confirm("Alle Punkte auf 0 setzen?")) return;
+  act(()=>{
+    game.round++;
+    Object.values(game.players).forEach(p=>{ p.pts=0; p.streak=0; });
+  });
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function render(){
+  const el = document.getElementById("list");
+  const arr = Object.entries(game.players).sort((a,b)=>b[1].pts-a[1].pts);
+  el.innerHTML = arr.map(([id,p])=>`
+    <div class="p">
+      <div class="top"><span class="nm">${esc(p.name)}</span><span class="pt">${p.pts}</span></div>
+      <div class="b">
+        <button class="z" onclick="pts('${id}',0)">0</button>
+        <button onclick="pts('${id}',1)">+1</button>
+        <button onclick="pts('${id}',2)">+2</button>
+        <button class="p3" onclick="pts('${id}',3)">+3</button>
+      </div>
+      <div class="small">🔥 Streak ${p.streak} (Best ${p.best}) · 💩 verkackt ${p.zeros}×</div>
+      <details><summary>Sprüche / Löschen</summary>
+        <textarea rows="3" placeholder="Eigene Sprüche (eine Zeile = ein Spruch)" onchange="quotes('${id}',this.value)">${esc(p.quotes||"")}</textarea>
+        <button style="background:#7a2a2a;font-size:.9rem;padding:8px" onclick="del('${id}')">Spieler löschen</button>
+      </details>
+    </div>`).join("");
+}
+load().then(render);
+setInterval(async()=>{ if(!document.activeElement || document.activeElement.tagName==="BODY"){ await load(); render(); } }, 5000);
+</script>
+</body>
+</html>
